@@ -1,0 +1,161 @@
+# Configuration for the local LLM agent (Part 6).
+#
+# Every stage of this project reads its settings from here. So this
+# is the one file you need to edit to:
+#   - swap the model;
+#   - point at a SearXNG or camofox instance on a non-default port;
+#   - tune the chunking budget or the page-settle delay.
+#
+# The config is loaded from the current working directory. So you can
+# also drop a customized `config.toml` next to your `history/` folder
+# and the stages will pick it up automatically.
+
+[model]
+# The Ollama model to use. Must support tool calling. The default is
+# qwen3.5:9b. Other reliable options: qwen2.5:7b-instruct,
+# hermes3:8b, llama3.1:8b-instruct.
+name = "qwen3.5:9b"
+
+# Sampling temperature. Tool calling wants near-zero. 0.1 is the sweet
+# spot in practice; structured enough for clean JSON, not so flat the
+# model gets stuck.
+temperature = 0.1
+
+# Some Qwen 3 and 3.5 builds call tools more reliably with thinking
+# off. Set to true to re-enable.
+thinking = false
+
+[searxng]
+# Used by the SearXNG MCP server (`mcp-search-part3`). Override here
+# if you mapped SearXNG to a different port.
+url = "http://localhost:8090"
+
+[camofox]
+# Used by the browser MCP server (the reader and action tools). Override
+# here if you mapped camofox-browser to a different port.
+url = "http://localhost:9500"
+
+[browser]
+# Note on snapshot size: the accessibility snapshot is capped by the
+# camofox server, not here. camofox windows each snapshot to about 80k
+# chars (CAMOFOX_MAX_SNAPSHOT_CHARS) with a ~5k tail
+# (CAMOFOX_SNAPSHOT_TAIL_CHARS) and at most ~2000 refs
+# (CAMOFOX_MAX_SNAPSHOT_NODES). To read more of a long page, raise those
+# in the environment where the camofox server starts, not in this file.
+# Larger snapshots mean more chunks, so summarize/extract get slower.
+
+# Seconds to wait after navigation before snapshotting, so JS-heavy
+# pages have time to render. 1.5s is the working default. Static
+# pages don't need this much; SPAs may need more.
+settle_seconds = 1.5
+
+[chunking]
+# When a snapshot is larger than a single model call can handle well,
+# the extract and summarize tools split it into overlapping chunks,
+# process each chunk, then combine the results. This avoids the
+# middle-dropping truncation, which silently discards body content
+# like infobox tables.
+#
+# chunk_chars is the target size of each chunk. A snapshot smaller
+# than this is processed in one pass (no chunking). overlap_lines is
+# how many trailing lines of one chunk are repeated at the start of
+# the next, so a fact on a chunk boundary is not lost by both sides.
+chunk_chars = 6000
+overlap_lines = 3
+
+[reading]
+# Settings for the lightweight reader tools that return a small slice of
+# a page rather than the whole snapshot.
+#
+# snippet_chars is the size of the head slice returned by fetch_snippet.
+# It is the quick-look tool, so this is deliberately small; if the page
+# is longer, fetch_snippet appends a marker pointing at summarize and
+# extract for the full content.
+snippet_chars = 4000
+
+# max_link_label_chars caps the length of each link label returned by
+# fetch_urls, so one giant link (a fundraising banner rendered as a
+# link, say) cannot bloat the result. Longer labels are truncated.
+max_link_label_chars = 100
+
+# How summarize combines per-chunk work on a multi-chunk page:
+#   "mapreduce" - summarize each chunk independently (map), then combine
+#                 the partials with a dedicated reduce step that discards
+#                 page chrome. Robust to junk chunks and parallelizable;
+#                 reads a little more like stitched-together facts.
+#   "refine"    - carry a running summary forward, folding each chunk into
+#                 it. More coherent, but sequential and slower on large
+#                 pages; a guard prevents a junk tail chunk from erasing
+#                 the running summary.
+summarize_strategy = "mapreduce"
+
+[acting]
+# Part 6 adds interaction: clicking, typing, and submitting on a page.
+#
+# action_tool_style selects which action-tool SURFACE the browser server
+# exposes to the agent. Both are backed by the same internal code, so this
+# only changes what the model sees, not what happens:
+#   "separate" - four intent-named tools: click, type_into, press_key,
+#                select_option. Consistent with the five intent-named
+#                reader tools.
+#   "interact" - one interact(tab_id, action, ...) tool with an action
+#                enum, mirroring camofox's own /act dispatcher.
+# Flip this and restart the server to A/B the two against the model.
+action_tool_style = "separate"
+
+# After every action the server asks camofox to wait for the page to
+# settle (camofox's /wait does domcontentloaded -> networkidle -> a
+# hydration poll), instead of the fixed sleep the URL-first readers use.
+# This is the real fix for the post-click timing problem.
+wait_timeout_ms = 10000
+wait_for_network = true
+
+# Whether an action result also carries a short head-snippet of the
+# settled page, so the model sees what changed without a separate
+# read_tab call. Off by default: this is the deferred decision we will
+# make after watching the small model cope with multi-step flows.
+action_result_snippet = false
+action_snippet_chars = 1500
+
+[agent]
+# Where the agent stages persist their conversation history.
+history_dir = "history"
+
+# Per-tool-result truncation budget. Tool results longer than this
+# get the first-N-and-last-N treatment, with a marker in the middle.
+# This is separate from snapshot truncation: it applies to any tool
+# output (search results, error messages, etc.), and is the safety
+# net that keeps a single oversized tool result from blowing the
+# context.
+max_tool_result_chars = 30000
+
+# Safety limits on the tool-calling loop. A small model can get stuck:
+# repeating an invalid call forever, or chaining tools without ever
+# producing a final answer. max_tool_iterations caps how many tool
+# rounds one user turn may run before the agent stops and reports back.
+# repeat_call_limit stops the loop sooner if the SAME call errors this
+# many times in a row, which is the usual shape of a stuck small model.
+max_tool_iterations = 25
+repeat_call_limit = 3
+
+[logging]
+# Log level for all stages. Set to "DEBUG" to see what's happening
+# inside the tool-call loop: which messages the model returns, which
+# tools get chained, whether the nudge fires. "INFO" prints just the
+# high-level lifecycle (server connections, tool counts). "WARNING"
+# is the quietest useful setting.
+#
+# Valid values: DEBUG, INFO, WARNING, ERROR, CRITICAL.
+level = "DEBUG"
+
+# Optional: also write logs to this file, relative to the working dir.
+# On Windows the MCP server's own log lines do not reach the agent's
+# terminal (only the agent's own lines do), so the reliable way to watch
+# server-internal diagnostics from the new action tools is to point this
+# at a file and tail it in another terminal. Empty string = file off.
+file = "browser_server.log"
+[workflow]
+# The ICM workspace folder, resolved from the current working directory.
+# Run the workflow from the stage folder (cd stage5) and the default
+# `workspace` is picked up. Point it elsewhere to run a different workspace.
+workspace_dir = "workspace"
