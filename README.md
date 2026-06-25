@@ -6,11 +6,27 @@ folder of numbered stages, each carrying a plain-markdown contract that
 tells the agent what to read, what to do, and what to write. A human
 reviews each stage's output before the next stage runs.
 
-This snapshot is the full thing (`stage5`, the last stage of the article).
-It will be split into the earlier self-contained stage folders once it runs
-clean. The planned layout is `stage1` (docker services), then `stage2`
-(loader), `stage3` (driver and gates), `stage4` (outline handoff), and
-`stage5` (draft, plus the `proposed/` hook).
+The code is organized as a sequence of self-contained stage snapshots, the
+same shape as the earlier parts in this series. Each `stageN/` folder is a
+complete working example you can `cd` into and run, and each one adds one
+capability on top of the stage before it:
+
+- `stage1`: the two local services (camofox-browser and SearXNG) via docker
+  compose. No Python.
+- `stage2`: the layered loader. It reads a stage's context from files and
+  runs that one stage. No driver and no tool scoping yet.
+- `stage3`: the pipeline driver, the review gate, per-stage tool scoping,
+  and the stop-and-synthesize salvage for a research turn that runs long.
+- `stage4`: the outline stage, the first one that reads two prior outputs,
+  and the review gate before the expensive draft stage.
+- `stage5`: the per-module draft loop, plus the `proposed/` staging area
+  that Part 8 will pick up.
+
+The agent and the two MCP servers (`mcp-search-part3`, `mcp-browser-stage5`)
+are shared copies from Part 6 and live in `src/`, so every stage uses the
+same ones. Only the per-stage agent code (`mcp_agent_0N`) and the workspace
+grow from one stage to the next. Each stage has its own console scripts,
+`mcp-agent-stageN` and `mcp-workflow-stageN`.
 
 ## Prerequisites
 
@@ -54,6 +70,10 @@ calls no model and starts no servers, so it is the same every run.
 
 ## Running the pipeline
 
+Every stage runs the same way: `cd` into its folder and call its workflow
+script. `stage2` runs the one stage it has; `stage3` onward drive the
+pipeline and stop at a review gate. The full set, shown for `stage5`:
+
 ```bash
 cd stage5
 mcp-workflow-stage5            # run the next not-done stage, then stop at the review gate
@@ -61,6 +81,13 @@ mcp-workflow-stage5 --status   # show which stages are done
 mcp-workflow-stage5 --stage 02-research   # force a re-run of one stage
 mcp-workflow-stage5 --reset    # delete all produced output
 mcp-workflow-stage5 --all      # run straight through without stopping
+```
+
+For `stage2` the runner is simpler, since there is no driver yet:
+
+```bash
+cd stage2
+mcp-workflow-stage2            # run the scope stage, write objectives.md
 ```
 
 Edit the one-line idea in `stage5/workspace/pipeline/01-scope/input.md`

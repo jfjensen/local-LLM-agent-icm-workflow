@@ -207,8 +207,11 @@ def _setup_logging():
     for name in (
         "mcp_browser_config",
         "mcp_browser_05",
-        "mcp_agent_05",
         "mcp_search_part3",
+        "mcp_agent_02",
+        "mcp_agent_03",
+        "mcp_agent_04",
+        "mcp_agent_05",
     ):
         logging.getLogger(name).setLevel(level)
 
